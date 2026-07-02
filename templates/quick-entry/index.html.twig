@@ -1,0 +1,286 @@
+{% extends 'page_setup.html.twig' %}
+
+{% block page_class %}quick-entry-page{% endblock %}
+
+{% block main %}
+    {% embed '@theme/embeds/card.html.twig' %}
+        {% import "macros/widgets.html.twig" as widgets %}
+        {% block box_attributes %}id="quick_entry_box"{% endblock %}
+        {% block box_class %}mt-2{% endblock %}
+        {% block box_before %}
+            {{ form_start(form, {attr: {id: 'quick-entries-form', class: 'form-dataTable quick-entries'}}) }}
+            {{ form_widget(form._token) }}
+            {{ form_errors(form) }}
+        {% endblock %}
+        {% block box_after %}
+            {% if locked %}
+                {{ widgets.alert('warning', 'The chosen date is already locked.'|trans({}, 'validators')) }}
+            {% else %}
+            <div class="cg-week-toolbar">
+                <input type="submit" value="{{ 'action.save'|trans }}" class="btn btn-primary" />
+                <button type="button" class="btn btn-success add-item-link" data-collection-prototype="{{ form.rows.vars.id }}" data-collection-holder="ts-collection">
+                    {{ icon('create', true) }}
+                    {{ 'action.add'|trans }}
+                </button>
+                <button type="button" class="btn btn-default cg-fill-week" id="cg-fill-week" title="Fill 8:00 into every empty working day (skips weekends)">
+                    <i class="fas fa-bolt me-1"></i> Fill 8h workdays
+                </button>
+                <button type="button" class="btn btn-default cg-clear-week" id="cg-clear-week" title="Clear all hours of this week">
+                    <i class="fas fa-eraser me-1"></i> Clear
+                </button>
+                <div class="cg-week-progress ms-auto">
+                    <div class="cg-week-progress-top">
+                        <span class="cg-week-progress-caption">Weekly target</span>
+                        <span class="cg-week-progress-label" id="cg-week-progress-label">0:00 / 40:00</span>
+                    </div>
+                    <div class="cg-week-progress-track"><div class="cg-week-progress-bar" id="cg-week-progress-bar"></div></div>
+                </div>
+            </div>
+            {% endif %}
+            {{ form_end(form) }}
+        {% endblock %}
+        {# "table-responsive" does not work, because that would render dropdowns at the bottom behind the container #}
+        {% block box_body_class %}p-0 maybe-table-responsive{% endblock %}
+        {% block box_body %}
+            <table class="table dataTable">
+                <thead class="sticky-top">
+                    <tr>
+                        <th>{{ 'project'|trans }}</th>
+                        <th>{{ 'activity'|trans }}</th>
+                        {% for field in metaColumns|sort((a, b) => a.order <=> b.order) %}
+                            <th style="min-width: 70px">{{ field.label }}</th>
+                        {% endfor %}
+                        {% for id, week in days %}
+                        <th class="text-center{% if week.day is weekend %} weekend{% endif %}{% if week.day is today %} today{% endif %}">
+                            {{ week.day|date_weekday }}
+                        </th>
+                        {% endfor %}
+                        <th class="summary">{{ 'duration'|trans }}</th>
+                    </tr>
+                </thead>
+                <tbody id="ts-collection" data-index="{{ form.rows.children|length }}">
+                    {{ form_widget(form.rows) }}
+                </tbody>
+                <tfoot>
+                    <tr class="summary">
+                        <td>{{ 'stats.durationTotal'|trans }}</td>
+                        <td></td>
+                        {% for field in metaColumns %}
+                            <td></td>
+                        {% endfor %}
+                        {% for id, week in days %}
+                            <td class="text-center total" id="qe-totals-day-{{ loop.index0 }}"></td>
+                        {% endfor %}
+                        <td class="text-center total" id="qe-totals-week"></td>
+                    </tr>
+                </tfoot>
+            </table>
+        {% endblock %}
+    {% endembed %}
+{% endblock %}
+
+{% block javascripts %}
+    {{ parent() }}
+    <script>
+        document.addEventListener('kimai.initialized', function(event) {
+            const kimai = event.detail.kimai;
+            const DATES = kimai.getPlugin('date');
+            /** @type {KimaiFormSelect} FORM_SELECT */
+            const FORM_SELECT = kimai.getPlugin('form-select');
+
+            // Ensure selectpicker is activated for ALL existing rows.
+            // Otherwise the native <select> (white dropdown) is shown for pre-rendered rows,
+            // and only newly added rows get enhanced via activateSelectPickerByElement().
+            document.querySelectorAll('.selectpicker').forEach((element) => {
+                // Avoid double-initialization (Kimai core may already enhance selects).
+                // - bootstrap-select hides the original select with `bs-select-hidden`
+                // - Tom Select attaches `tomselect` on the element
+                if (element.classList.contains('bs-select-hidden') || element.closest('.bootstrap-select') || element.tomselect) {
+                    return;
+                }
+
+                // Keep the dropdown within the themed card to avoid losing dark-mode styles.
+                if (!element.getAttribute('data-container')) {
+                    element.setAttribute('data-container', '#quick_entry_box');
+                }
+                if (!element.getAttribute('data-dropup-auto')) {
+                    element.setAttribute('data-dropup-auto', 'false');
+                }
+                try {
+                    FORM_SELECT.activateSelectPickerByElement(element);
+                } catch (e) {
+                    // Do not break the whole Quick Entry page if a single select was already initialized.
+                }
+            });
+
+
+            if (window.matchMedia("(max-width: 1360px)").matches) {
+                document.querySelector('form[name=quick_entry_form] div.maybe-table-responsive').classList.replace('maybe-table-responsive', 'table-responsive');
+            }
+
+            const recalculateTotals = () => {
+                const allFields = document.getElementsByClassName('duration-input');
+                let totalsPerDay = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0};
+                let fullTotals = 0;
+                for (let durationInput of allFields) {
+                    // turn a string like "quick_entry_form_rows_16_timesheets_3_duration" into "3"
+                    // we can safely use -1 because there are only 0 (monday) to 6 (sunday) indexes
+                    let id = durationInput.id.replace(/_duration/, '').slice(-1);
+                    totalsPerDay[id] += DATES.getSecondsFromDurationString(durationInput.value);
+                }
+                for (const [id, total] of Object.entries(totalsPerDay)) {
+                    document.getElementById('qe-totals-day-' + id).innerText = DATES.formatSeconds(total);
+                    fullTotals += total;
+                }
+                document.getElementById('qe-totals-week').innerText = DATES.formatSeconds(fullTotals);
+
+                const allRows = document.getElementsByClassName('qe-entry-week-row');
+                for (let qeWeekRow of allRows) {
+                    let qeWeekRowFields = qeWeekRow.getElementsByClassName('duration-input');
+                    let totalsRow = 0;
+                    for (let durationInput of qeWeekRowFields) {
+                        totalsRow += DATES.getSecondsFromDurationString(durationInput.value);
+                    }
+                    qeWeekRow.getElementsByClassName('qe-totals-row')[0].innerText = DATES.formatSeconds(totalsRow);
+                }
+            };
+            recalculateTotals();
+
+            document.getElementById('quick-entries-form').addEventListener('click', recalculateTotals);
+            document.getElementById('quick-entries-form').addEventListener('change', recalculateTotals);
+
+            const addFormToCollection = function(e) {
+                const collectionHolder = document.getElementById(e.currentTarget.dataset.collectionHolder);
+                const collectionPrototype = document.getElementById(e.currentTarget.dataset.collectionPrototype);
+
+                const fakeNode = document.createElement('table');
+                fakeNode.innerHTML = collectionPrototype
+                    .dataset
+                    .prototype
+                    .replace(
+                        /__name__/g,
+                        collectionHolder.dataset.index
+                    );
+
+                let node = fakeNode.children[0];
+                if (node.nodeName.toUpperCase() === 'TBODY') {
+                    node = node.children[0];
+                }
+
+                collectionHolder.appendChild(node);
+
+                [].slice.call(node.querySelectorAll('.selectpicker')).map((element) => {
+                    if (element.classList.contains('bs-select-hidden') || element.closest('.bootstrap-select') || element.tomselect) {
+                        return;
+                    }
+                    if (!element.getAttribute('data-container')) {
+                        element.setAttribute('data-container', '#quick_entry_box');
+                    }
+                    if (!element.getAttribute('data-dropup-auto')) {
+                        element.setAttribute('data-dropup-auto', 'false');
+                    }
+                    try {
+                        FORM_SELECT.activateSelectPickerByElement(element);
+                    } catch (e) {
+                        // ignore
+                    }
+                });
+
+                collectionHolder.dataset.index++;
+                recalculateTotals();
+            };
+
+            document.querySelectorAll('.add-item-link').forEach(btn => btn.addEventListener("click", addFormToCollection));
+
+            // ===== Cosigma: smart Weekly hours (targets, coloring, quick-fill) =====
+            const DAILY_TARGET = 8 * 3600;     // 8h net per working day
+            const WEEKLY_TARGET = 40 * 3600;   // 40h per week
+            const MAX_DAY = 16 * 3600;         // beyond this is almost certainly a typo
+
+            const cgParse = (v) => { try { return DATES.getSecondsFromDurationString(v) || 0; } catch (e) { return 0; } };
+            const cgDayIndex = (inp) => { const m = inp.id.match(/_(\d)_duration$/); return m ? parseInt(m[1], 10) : null; };
+
+            // Detect weekend columns (locale-aware) from the table header.
+            const cgDayHeads = [...document.querySelectorAll('table.dataTable thead th.text-center')];
+            const cgIsWeekend = cgDayHeads.map((th) => th.classList.contains('weekend'));
+
+            const cgColorize = () => {
+                const perDay = {};
+                let weekTotal = 0;
+                document.querySelectorAll('.duration-input').forEach((inp) => {
+                    const d = cgDayIndex(inp);
+                    if (d === null) { return; }
+                    perDay[d] = (perDay[d] || 0) + cgParse(inp.value);
+                });
+                for (let d = 0; d < 7; d++) {
+                    const cell = document.getElementById('qe-totals-day-' + d);
+                    if (!cell) { continue; }
+                    const sec = perDay[d] || 0;
+                    weekTotal += sec;
+                    cell.classList.remove('cg-ok', 'cg-partial', 'cg-over', 'cg-empty');
+                    if (sec === 0) { cell.classList.add('cg-empty'); }
+                    else if (sec > MAX_DAY) { cell.classList.add('cg-over'); }
+                    else if (sec >= DAILY_TARGET) { cell.classList.add('cg-ok'); }
+                    else { cell.classList.add('cg-partial'); }
+                }
+                const wcell = document.getElementById('qe-totals-week');
+                if (wcell) {
+                    wcell.classList.remove('cg-ok', 'cg-partial', 'cg-over');
+                    wcell.classList.add(weekTotal > WEEKLY_TARGET ? 'cg-over' : (weekTotal >= WEEKLY_TARGET ? 'cg-ok' : 'cg-partial'));
+                }
+                const pct = WEEKLY_TARGET ? Math.min(100, Math.round((weekTotal / WEEKLY_TARGET) * 100)) : 0;
+                const bar = document.getElementById('cg-week-progress-bar');
+                const lbl = document.getElementById('cg-week-progress-label');
+                if (bar) { bar.style.width = pct + '%'; bar.classList.toggle('cg-bar-over', weekTotal > WEEKLY_TARGET); }
+                if (lbl) { lbl.textContent = DATES.formatSeconds(weekTotal) + ' / ' + DATES.formatSeconds(WEEKLY_TARGET) + ' · ' + pct + '%'; }
+            };
+
+            const cgFireChange = (inp) => {
+                inp.dispatchEvent(new Event('input', { bubbles: true }));
+                inp.dispatchEvent(new Event('change', { bubbles: true }));
+            };
+
+            // A row is "real" once a project has been selected.
+            const cgRowHasProject = (row) => {
+                const sel = row.querySelector('select');
+                return !!(sel && sel.value && sel.value !== '');
+            };
+
+            // Fill a single row's empty working-day cells with 8:00 (skips weekends + filled cells).
+            const cgFillRow = (row) => {
+                row.querySelectorAll('.duration-input').forEach((inp) => {
+                    const d = cgDayIndex(inp);
+                    if (d === null || cgIsWeekend[d]) { return; }
+                    if (cgParse(inp.value) === 0) { inp.value = '8:00'; cgFireChange(inp); }
+                });
+            };
+
+            // Quick-fill: 8:00 on every working day for rows that already have a project.
+            // If none has a project yet, fill the first row so the user just needs to pick a project.
+            const cgFill = document.getElementById('cg-fill-week');
+            if (cgFill) { cgFill.addEventListener('click', () => {
+                const rows = [...document.querySelectorAll('.qe-entry-week-row')];
+                const withProject = rows.filter(cgRowHasProject);
+                const targets = withProject.length > 0 ? withProject : rows.slice(0, 1);
+                targets.forEach(cgFillRow);
+                recalculateTotals();
+                cgColorize();
+            }); }
+
+            // Clear the whole week.
+            const cgClear = document.getElementById('cg-clear-week');
+            if (cgClear) { cgClear.addEventListener('click', () => {
+                document.querySelectorAll('.duration-input').forEach((inp) => {
+                    if (cgParse(inp.value) !== 0) { inp.value = ''; cgFireChange(inp); }
+                });
+                recalculateTotals();
+                cgColorize();
+            }); }
+
+            ['change', 'click', 'input'].forEach((ev) =>
+                document.getElementById('quick-entries-form').addEventListener(ev, cgColorize)
+            );
+            cgColorize();
+        });
+    </script>
+{% endblock %}

@@ -1,0 +1,30 @@
+{% set url = null %}
+{% if options.route is defined %}
+    {% set url = path(options.route, options.routeOptions|default([])) %}
+{% endif %}
+{% set color = options.color|default('green') %}
+
+<div class="card card-sm cg-kpi cg-kpi--{{ color }}">
+    <div class="card-body">
+        <div class="row align-items-center">
+            <div class="col-auto">
+                {% if not url is empty %}<a href="{{ url }}">{% endif %}
+                <span class="bg-{{ color }} text-{{ color }}-fg avatar cg-kpi-avatar">
+                    {{ icon(options.icon, true) }}
+                </span>
+                {% if not url is empty %}</a>{% endif %}
+            </div>
+            <div class="col">
+
+                <div class="cg-kpi-title">
+                    {{ title|trans }}
+                </div>
+                <div class="cg-kpi-value">
+                    {% block widget_data %}
+                        {{ data }}
+                    {% endblock %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

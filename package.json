@@ -1,0 +1,15 @@
+{
+  "name": "kimai-src",
+  "version": "1.0.0",
+  "description": "<p align=\"center\">     <img src=\"https://raw.githubusercontent.com/kimai/images/main/repository-header.png\" alt=\"Kimai logo\"> </p>",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "playwright": "^1.49.1"
+  }
+}
